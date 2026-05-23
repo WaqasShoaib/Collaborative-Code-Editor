@@ -1,0 +1,30 @@
+# Railway Nixpacks configuration
+# Adds Python 3, Go, and Rust to the default Node.js build image
+# so that /api/execute can run all five supported languages locally.
+#
+# Deploy steps:
+#   1. Commit this file inside your server/ directory
+#   2. In Railway: set Root Directory = server/
+#   3. Railway auto-detects nixpacks.toml and installs these packages at build time
+
+[phases.setup]
+nixPkgs = [
+  "nodejs_20",   # Node.js runtime (pin to match local dev)
+  "python312",   # Python 3.12  → executes .py via `python3 -c`
+  "go_1_22",     # Go 1.22      → executes .go via `go run`
+  "rustup",      # Rust toolchain → compiles .rs via `rustc`, then runs binary
+]
+
+[phases.install]
+cmds = [
+  "npm install",
+  # Rustup ships rustc/cargo but needs an active toolchain
+  "rustup default stable",
+  "rustup component add rustfmt",
+]
+
+[phases.build]
+cmds = []   # nothing to compile server-side; Express starts directly
+
+[start]
+cmd = "node index.js"

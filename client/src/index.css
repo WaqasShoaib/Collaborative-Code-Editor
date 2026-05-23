@@ -1,37 +1,79 @@
-@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap");
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-* {
+/* ── Design tokens ─────────────────────────────────────────────────────────── */
+:root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --border: #2a2d3a;
+    --primary: #6366f1;
+    --primary-hover: #4f46e5;
+    --text: #f1f5f9;
+    --text-muted: #64748b;
+    --success: #22c55e;
+    --error: #ef4444;
+    --output-bg: #0a0c12;
+}
+
+/* ── Base reset ────────────────────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
     box-sizing: border-box;
 }
 
 body {
     margin: 0;
-    font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
-    background-color: #0d1117;
-    color: #e6edf3;
+    font-family:
+        "Inter",
+        system-ui,
+        -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    background-color: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom scrollbar */
+code,
+pre,
+.font-mono {
+    font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────────────────────── */
 ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
 }
 ::-webkit-scrollbar-track {
-    background: #161b22;
+    background: var(--bg);
 }
 ::-webkit-scrollbar-thumb {
-    background: #30363d;
-    border-radius: 4px;
+    background: var(--border);
+    border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #484f58;
+    background: #3a3d4a;
 }
 
-/* Toast animation */
+/* ── Focus ring ────────────────────────────────────────────────────────────── */
+:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PHASE 0 — preserved animations
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* Toast slide-up */
 @keyframes slideUp {
     from {
         transform: translateY(20px);
@@ -46,7 +88,7 @@ body {
     animation: slideUp 0.2s ease-out forwards;
 }
 
-/* Cursor decoration pulse */
+/* Remote cursor blink (Monaco decoration) */
 @keyframes cursorBlink {
     0%,
     100% {
@@ -58,4 +100,128 @@ body {
 }
 .remote-cursor-blink {
     animation: cursorBlink 1.2s ease-in-out infinite;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PHASE 1 — landing page animations
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* Hero block fade-in (400 ms, translateY 16 → 0) */
+@keyframes heroFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+.hero-animate {
+    animation: heroFadeIn 400ms ease-out forwards;
+}
+
+/* Feature cards — staggered fade-in */
+@keyframes cardFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+.card-animate-1 {
+    opacity: 0;
+    animation: cardFadeIn 400ms ease-out 0ms forwards;
+}
+.card-animate-2 {
+    opacity: 0;
+    animation: cardFadeIn 400ms ease-out 80ms forwards;
+}
+.card-animate-3 {
+    opacity: 0;
+    animation: cardFadeIn 400ms ease-out 160ms forwards;
+}
+
+/* ── Modal animations ──────────────────────────────────────────────────────── */
+@keyframes backdropIn {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+@keyframes modalIn {
+    from {
+        opacity: 0;
+        transform: scale(0.95) translateY(-8px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+.modal-backdrop {
+    animation: backdropIn 150ms ease-out forwards;
+}
+.modal-content {
+    animation: modalIn 200ms ease-out forwards;
+}
+
+/* ── Output panel spinner ──────────────────────────────────────────────────── */
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+.output-spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--border);
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    flex-shrink: 0;
+}
+
+/* ── Presence avatar pulse (new user joined) ───────────────────────────────── */
+@keyframes avatarPop {
+    0% {
+        transform: scale(0.6);
+        opacity: 0;
+    }
+    70% {
+        transform: scale(1.15);
+    }
+    100% {
+        transform: scale(1);
+        opacity: 1;
+    }
+}
+.avatar-pop {
+    animation: avatarPop 250ms ease-out forwards;
+}
+
+/* ── Drag handle (split pane) ──────────────────────────────────────────────── */
+.drag-handle {
+    height: 4px;
+    background: var(--border);
+    cursor: row-resize;
+    transition: background 150ms ease;
+    flex-shrink: 0;
+    user-select: none;
+}
+.drag-handle:hover,
+.drag-handle.dragging {
+    background: var(--primary);
+}
+
+/* ── Utility: no-select during drag ───────────────────────────────────────── */
+.no-select {
+    user-select: none;
+    -webkit-user-select: none;
 }

@@ -1,55 +1,62 @@
-import { useEffect, useState, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import useSocket from '../hooks/useSocket';
-import Editor from '../components/Editor';
-import Toolbar from '../components/Toolbar';
-import Presence from '../components/Presence';
+import { useEffect, useState, useRef, useCallback } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import useSocket from "../hooks/useSocket";
+import useIdentity from "../hooks/useIdentity";
+import useCodeRunner from "../hooks/useCodeRunner";
+import Editor from "../components/Editor";
+import Toolbar from "../components/Toolbar";
+import Presence from "../components/Presence";
+import UsernameModal from "../components/UsernameModal";
+import OutputPanel from "../components/OutputPanel";
 
-// ── Random user identity ──────────────────────────────────────────────────────
-
-const ADJECTIVES = ['Teal','Amber','Coral','Jade','Slate','Rose','Cyan','Gold','Lime','Plum'];
-const NOUNS      = ['Fox','Bear','Wolf','Hawk','Lynx','Owl','Deer','Crow','Mink','Hare'];
-const COLORS     = [
-  '#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6',
-  '#ec4899','#06b6d4','#84cc16','#f97316','#6366f1',
-];
-
-function randomUser() {
-  const adj   = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const noun  = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-  const color = COLORS[Math.floor(Math.random() * COLORS.length)];
-  return {
-    userId:   crypto.randomUUID(),
-    userName: `${adj} ${noun}`,
-    color,
-  };
-}
-
-// Keep identity stable across re-renders in the same tab via sessionStorage
-function getLocalUser() {
+// ── Stable userId per browser tab ────────────────────────────────────────────
+function getTabUserId() {
   try {
-    const stored = sessionStorage.getItem('collab-user');
-    if (stored) return JSON.parse(stored);
+    const stored = sessionStorage.getItem("codesync-uid");
+    if (stored) return stored;
   } catch {}
-  const user = randomUser();
-  sessionStorage.setItem('collab-user', JSON.stringify(user));
-  return user;
+  const id = crypto.randomUUID();
+  try {
+    sessionStorage.setItem("codesync-uid", id);
+  } catch {}
+  return id;
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
 
 export default function Room() {
-  const { roomId }   = useParams();
-  const navigate     = useNavigate();
-  const localUser    = useRef(getLocalUser()).current;
+  const { roomId } = useParams();
+  const navigate = useNavigate();
 
-  const [content,  setContent]  = useState('');
-  const [language, setLanguage] = useState('javascript');
-  const [users,    setUsers]    = useState([]);
-  const [cursors,  setCursors]  = useState({});   // userId → cursor data
-  const [loading,  setLoading]  = useState(true);
-  const [toast,    setToast]    = useState('');
+  // ── Identity ──────────────────────────────────────────────────────────────
+  const { username, color, setUsername, clearUsername } = useIdentity();
+  const [showModal, setShowModal] = useState(!username);
+  const userId = useRef(getTabUserId()).current;
 
+  // localUser is null until the user has entered a display name
+  const localUser = username ? { userId, userName: username, color } : null;
+
+  // ── Editor / room state ───────────────────────────────────────────────────
+  const [content, setContent] = useState("");
+  const [language, setLanguage] = useState("javascript");
+  const [users, setUsers] = useState([]);
+  const [cursors, setCursors] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState("");
+
+  // ── Split-pane state ──────────────────────────────────────────────────────
+  const [splitRatio, setSplitRatio] = useState(0.65);
+  const [outputCollapsed, setOutputCollapsed] = useState(true);
+  const containerRef = useRef(null);
+  const isDragging = useRef(false);
+
+  // ── Code runner ───────────────────────────────────────────────────────────
+  const {
+    run,
+    result: runResult,
+    running,
+    setExternalResult,
+  } = useCodeRunner();
+
+  // ── Socket ────────────────────────────────────────────────────────────────
   const { socket, connected } = useSocket(roomId, localUser, {
     onRoomJoined({ content, language, users }) {
       setContent(content);
@@ -64,50 +71,113 @@ export default function Room() {
       setLanguage(language);
     },
     onUserJoined(user) {
-      setUsers((prev) => {
-        if (prev.find((u) => u.userId === user.userId)) return prev;
-        return [...prev, user];
-      });
+      setUsers((prev) =>
+        prev.find((u) => u.userId === user.userId) ? prev : [...prev, user],
+      );
     },
     onUserLeft({ userId }) {
       setUsers((prev) => prev.filter((u) => u.userId !== userId));
       setCursors((prev) => {
-        const next = { ...prev };
-        delete next[userId];
-        return next;
+        const n = { ...prev };
+        delete n[userId];
+        return n;
       });
     },
     onCursorUpdate(data) {
       setCursors((prev) => ({ ...prev, [data.userId]: data }));
     },
+    onRunResult(data) {
+      setExternalResult(data);
+      setOutputCollapsed(false);
+    },
   });
 
-  // ── Share / copy URL ────────────────────────────────────────────────────────
+  // ── Run handler ───────────────────────────────────────────────────────────
+  const handleRun = useCallback(async () => {
+    setOutputCollapsed(false);
+    const result = await run(content, language);
+    if (result && socket) {
+      socket.emit("run-result", { roomId, ...result });
+    }
+  }, [run, content, language, socket, roomId]);
 
+  // ── Keyboard shortcut: Ctrl+Enter / ⌘+Enter ──────────────────────────────
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        handleRun();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleRun]);
+
+  // ── Drag-handle resize ────────────────────────────────────────────────────
+  useEffect(() => {
+    function onMouseMove(e) {
+      if (!isDragging.current || !containerRef.current) return;
+      const { top, height } = containerRef.current.getBoundingClientRect();
+      const ratio = (e.clientY - top) / height;
+      setSplitRatio(Math.max(0.25, Math.min(0.85, ratio)));
+    }
+    function onMouseUp() {
+      isDragging.current = false;
+    }
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
   function handleShare() {
     navigator.clipboard.writeText(window.location.href).then(() => {
-      setToast('Copied!');
-      setTimeout(() => setToast(''), 2000);
+      setToast("Link copied!");
+      setTimeout(() => setToast(""), 2000);
     });
   }
 
-  // ── Language change (local + broadcast) ─────────────────────────────────────
-
   function handleLanguageChange(lang) {
     setLanguage(lang);
-    socket?.emit('language-change', { roomId, language: lang });
+    socket?.emit("language-change", { roomId, language: lang });
   }
 
-  // ── Invalid room guard ───────────────────────────────────────────────────────
+  function handleUsernameSubmit(name) {
+    setUsername(name);
+    setShowModal(false);
+    setLoading(true); // reset so spinner shows while re-joining
+  }
 
+  function handleClearIdentity() {
+    clearUsername();
+    setShowModal(true);
+    setLoading(true);
+    setUsers([]);
+    setCursors({});
+  }
+
+  // ── Route guard ───────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!roomId || roomId.length < 3) navigate('/');
+    if (!roomId || roomId.length < 3) navigate("/");
   }, [roomId, navigate]);
 
-  // ─────────────────────────────────────────────────────────────────────────────
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // Presence fallback: empty user when modal is showing (nothing renders)
+  const presenceLocalUser = localUser ?? {
+    userId: "",
+    userName: "",
+    color: "#6366f1",
+  };
 
   return (
-    <div className="flex flex-col h-screen bg-[#0d1117] overflow-hidden">
+    <div className="flex flex-col h-screen bg-[#0f1117] overflow-hidden font-sans">
+      {/* Username modal — shown on first visit or after "Not you?" */}
+      {showModal && <UsernameModal onSubmit={handleUsernameSubmit} />}
+
       {/* Toolbar */}
       <Toolbar
         roomId={roomId}
@@ -117,39 +187,84 @@ export default function Room() {
         localUser={localUser}
         connected={connected}
         onShare={handleShare}
+        onClearIdentity={handleClearIdentity}
       />
 
-      {/* Presence avatars (mobile-friendly row under toolbar) */}
-      <div className="flex items-center px-4 py-1.5 bg-[#161b22] border-b border-[#21262d]">
-        <Presence users={users} localUser={localUser} />
+      {/* Presence bar */}
+      <div className="flex items-center px-4 py-1.5 bg-[#1a1d27] border-b border-[#2a2d3a] shrink-0 min-h-[36px]">
+        <Presence users={users} localUser={presenceLocalUser} />
       </div>
 
-      {/* Editor area */}
-      <div className="flex-1 relative overflow-hidden">
-        {loading ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#0d1117]">
-            <div className="flex flex-col items-center gap-4 text-[#8b949e]">
-              <span className="animate-spin w-8 h-8 border-4 border-[#30363d] border-t-[#58a6ff] rounded-full inline-block" />
-              <span className="text-sm">Loading session…</span>
+      {/* ── Split-pane container ──────────────────────────────────────────── */}
+      <div
+        ref={containerRef}
+        className="flex-1 flex flex-col overflow-hidden min-h-0"
+      >
+        {/* Editor pane */}
+        <div
+          className="overflow-hidden min-h-0"
+          style={{
+            height: outputCollapsed
+              ? "100%"
+              : `calc(${splitRatio * 100}% - 2px)`,
+          }}
+        >
+          {/* Show loading spinner only when we have a username (connected, waiting for room-joined) */}
+          {loading && username ? (
+            <div className="flex h-full items-center justify-center bg-[#0f1117]">
+              <div className="flex flex-col items-center gap-4 text-[#64748b]">
+                <span className="w-8 h-8 border-4 border-[#2a2d3a] border-t-[#6366f1] rounded-full animate-spin" />
+                <span className="text-sm">Loading session…</span>
+              </div>
             </div>
-          </div>
-        ) : (
-          <Editor
-            roomId={roomId}
-            socket={socket}
-            content={content}
-            setContent={setContent}
-            language={language}
-            localUser={localUser}
-            remoteCursors={cursors}
+          ) : localUser ? (
+            <Editor
+              roomId={roomId}
+              socket={socket}
+              content={content}
+              setContent={setContent}
+              language={language}
+              localUser={localUser}
+              remoteCursors={cursors}
+            />
+          ) : (
+            /* No username yet — blank area behind the modal */
+            <div className="h-full bg-[#0f1117]" />
+          )}
+        </div>
+
+        {/* Drag handle — only visible when output is expanded */}
+        {!outputCollapsed && (
+          <div
+            className="drag-handle"
+            onMouseDown={() => {
+              isDragging.current = true;
+            }}
           />
         )}
+
+        {/* Output panel */}
+        <div
+          className="shrink-0 overflow-hidden min-h-0"
+          style={{
+            height: outputCollapsed ? "auto" : `${(1 - splitRatio) * 100}%`,
+          }}
+        >
+          <OutputPanel
+            result={runResult}
+            running={running}
+            language={language}
+            onRun={handleRun}
+            collapsed={outputCollapsed}
+            onToggle={() => setOutputCollapsed((v) => !v)}
+          />
+        </div>
       </div>
 
-      {/* Toast */}
+      {/* Toast notification */}
       {toast && (
-        <div className="toast-enter fixed bottom-6 left-1/2 -translate-x-1/2 bg-[#238636] text-white text-sm font-medium px-5 py-2.5 rounded-full shadow-lg z-50">
-          ✅ {toast}
+        <div className="toast-enter fixed bottom-6 left-1/2 -translate-x-1/2 bg-[#6366f1] text-white text-sm font-medium px-5 py-2.5 rounded-full shadow-lg z-50 pointer-events-none">
+          {toast}
         </div>
       )}
     </div>
